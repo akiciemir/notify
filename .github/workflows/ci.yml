@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: fmt
+        run: cargo fmt --check
+
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: tests
+        run: cargo test
+
+      - name: release build
+        run: cargo build --release --bins
+
+      - name: exe size
+        shell: pwsh
+        run: "'{0:N1} MB' -f ((Get-Item target/release/notify.exe).Length / 1MB)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notify
+          path: target/release/notify.exe
+
+      - name: tag version equals crate version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "$tag" = "$pkg"
+
+      - name: publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" target/release/notify.exe --title "Notify ${{ github.ref_name }}" --generate-notes
